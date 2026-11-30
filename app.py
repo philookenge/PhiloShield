@@ -579,23 +579,26 @@ def api_assistant():
             })
 
 
-                # Use the nearby places already saved by the Safe Places map
-        try:
-            cache_data = load_places_cache_file()
+                    # Automatically retrieve nearby emergency places
+        try:        
+            with app.test_request_context(
+                "/api/places",
+                query_string={
+                    "lat": latitude,
+                    "lon": longitude
+                }
+            ):
+                places_response = app.make_response(places())
+                nearby_places = places_response.get_json()
 
-            if not cache_data:
+            if places_response.status_code != 200:
                 return jsonify({
-                    "reply": (
-                        "📍 I don't have nearby emergency places saved yet. "
-                        "Please open Nearby Safe Places once, then try again."
-                    )
+                    "reply": "📍 Nearby emergency resources are temporarily unavailable. Please try again."
                 })
 
-            nearby_places = cache_data.get("places", [])
-
-            if not nearby_places:
+            if not isinstance(nearby_places, list) or not nearby_places:
                 return jsonify({
-                    "reply": "📍 I couldn't find any saved emergency places nearby."
+                    "reply": "📍 I couldn't find any emergency places near your current location."
                 })
 
             # Determine what type of place the user requested
@@ -643,21 +646,38 @@ def api_assistant():
             # Keep the closest place for normal "nearest" questions
             nearest = sorted_places[0]
 
-            # Keep up to 3 places for "3 nearest" questions
-            three_nearest = sorted_places[:3]
+             # Detect how many places the user requested
+            import re
 
-            # Check if the user is asking for the 3 nearest places
-            wants_three = any(phrase in message_lower for phrase in [
-                "3 nearest",
-                "three nearest",
-                "3 closest",
-                "three closest"
-])
+            number_match = re.search(r"\b(\d+)\b", message_lower)
+            requested_count = 1
 
-            if wants_three:
+            if number_match:
+              requested_count = max(1, min(int(number_match.group(1)), 20))
+            else:
+              number_words = {
+                  "two": 2,
+                  "three": 3,
+                  "four": 4,
+                  "five": 5,
+                  "six": 6,
+                  "seven": 7,
+                  "eight": 8,
+                  "nine": 9,
+                  "ten": 10
+              }
+
+              for word, count in number_words.items():
+                  if re.search(r"\b" + word + r"\b", message_lower):
+                      requested_count = count
+                      break
+
+            selected_places = sorted_places[:requested_count]
+
+            if requested_count > 1:
                 results = []
 
-                for index, place in enumerate(three_nearest, start=1):
+                for index, place in enumerate(selected_places, start=1):
                     place_name = place.get("name", "Emergency location")
                     place_distance = place.get("distance", "unknown")
                     place_address = place.get("address", "")
@@ -680,7 +700,7 @@ def api_assistant():
                     results.append(item)
 
                 return jsonify({
-                    "reply": "Here are the 3 nearest emergency places:",
+                   "reply": f"Here are the {len(results)} nearest emergency places:", 
                     "places": results
                 })
 
@@ -1126,7 +1146,18 @@ def places():
                 props = feature.get("properties", {})
                 categories = props.get("categories", [])
 
+                place_name = (props.get("name") or "").lower()
+
                 if "healthcare.hospital" in categories:
+                    if any(word in place_name for word in [
+                        "physical therapy",
+                        "physiotherapy",
+                        "rehabilitation",
+                        "chiropractic",
+                        "occupational therapy"
+                    ]):
+                        continue
+
                     place_type = "hospital"
                 elif "service.police" in categories:
                     place_type = "police"
