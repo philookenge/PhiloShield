@@ -1146,9 +1146,12 @@ def places():
                 props = feature.get("properties", {})
                 categories = props.get("categories", [])
 
-                place_name = (props.get("name") or "").lower()
+                place_name = (props.get("name") or "").strip().lower()
 
                 if "healthcare.hospital" in categories:
+                    if not place_name or place_name == "hospital":
+                        continue
+
                     if any(word in place_name for word in [
                         "physical therapy",
                         "physiotherapy",
