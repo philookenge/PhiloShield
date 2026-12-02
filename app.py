@@ -541,16 +541,29 @@ def api_assistant():
 
     message_lower = message.lower()
 
-    if any(word in message_lower for word in time_words):
-        now = datetime.now()
-        return jsonify({
-            "reply": f"🕐 The current time is {now.strftime('%I:%M %p')}."
-        })
+    if any(word in message_lower for word in time_words + date_words):
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-    if any(word in message_lower for word in date_words):
-        now = datetime.now()
+        timezone = data.get("timezone")
+
+        try:
+            if not isinstance(timezone, str) or not timezone:
+                raise ValueError("Missing timezone")
+
+            now = datetime.now(ZoneInfo(timezone))
+
+        except (ZoneInfoNotFoundError, ValueError):
+            return jsonify({
+                "reply": "I couldn't determine your local time zone. Please check your device settings or refresh the app."
+            })
+
+        if any(word in message_lower for word in time_words):
+            return jsonify({
+                "reply": f"🕐 Your local time is {now.strftime('%I:%M %p')}."
+            })
+
         return jsonify({
-            "reply": f"📅 Today is {now.strftime('%A, %B %d, %Y')}."
+            "reply": f"📅 Your local date is {now.strftime('%A, %B %d, %Y')}."
         })
     
     # Nearby emergency places

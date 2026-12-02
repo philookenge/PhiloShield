@@ -3,3 +3,4 @@ requests
 gunicorn
 pywebpush
 openai
+tzdata==2026.6

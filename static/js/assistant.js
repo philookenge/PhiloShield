@@ -63,7 +63,8 @@ sendButton.addEventListener("click", async function () {
         body: JSON.stringify({
             message: message,
             latitude: location.latitude ?? userLatitude,
-            longitude: location.longitude ?? userLongitude
+            longitude: location.longitude ?? userLongitude,
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
         })
     });
 
