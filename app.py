@@ -8,6 +8,7 @@ import threading
 import time
 from pywebpush import webpush, WebPushException
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from openai import OpenAI
 from safety_knowledge import find_safety_answer
 
@@ -205,38 +206,67 @@ def automatic_alert_checker():
 
         time.sleep(300)
 
-last_weather_check_notification_date = None       
-
+       
 def daily_weather_checker():
-    global last_weather_check_notification_date
+    print("Daily weather checker started.", flush=True)
+
     while True:
         try:
-            now = datetime.now()
+            subscriptions = load_subscriptions()
+            print(f"Weather checker: {len(subscriptions)} registered devices", flush=True)
+            for subscription in subscriptions:
+                try:
+                    print("Weather enabled:", subscription.get("daily_weather_enabled"), flush=True)
+                    print("Device timezone:", subscription.get("timezone"), flush=True)
+                    print("Last weather date:", subscription.get("last_weather_date"), flush=True)
+                    if not subscription.get("daily_weather_enabled", False):
+                        continue
 
-            if now.hour == 7 and now.minute == 0 and last_weather_check_notification_date != now.date():
+                    timezone = subscription.get("timezone")
+                    latitude = subscription.get("latitude")
+                    longitude = subscription.get("longitude")
 
-                                                  if not load_daily_weather_preference():
-                                                        time.sleep(60)
-                                                        continue
+                    if not timezone or latitude is None or longitude is None:
+                        continue
 
-                                                  location = load_last_location()
-                                                  if location:
-                                                      latitude = location.get("lat")
-                                                      longitude = location.get("lon")
+                    now = datetime.now(ZoneInfo(timezone))
+                    today = now.date().isoformat()
 
-                                                      if latitude is not None and longitude is not None:
-                                                          weather_description = get_current_weather(latitude, longitude)
+                    if now.hour != 0:
+                        continue
 
-                                                          if weather_description:
-                                                              safety_advice = get_weather_safety_advice(weather_description)
-                                                              send_daily_weather_notification(weather_description, safety_advice)
-                                                              send_daily_weather_notification(weather_description, safety_advice)
-                                                              last_weather_check_notification_date = now.date()
+                    if subscription.get("last_weather_date") == today:
+                        continue
+
+                    weather_description = get_current_weather(
+                        latitude, longitude
+                    )
+
+                    if not weather_description:
+                        continue
+
+                    safety_advice = get_weather_safety_advice(
+                        weather_description
+                    )
+
+                    title = "🌤️ PhiloShield Daily Weather"
+
+                    body = (
+                        f"Today's weather: {weather_description}\n"
+                        f"🛡️ Safety Tip: {safety_advice}"
+                    )
+
+                    if send_push_to_device(subscription, title, body):
+                        subscription["last_weather_date"] = today
+                        save_subscriptions(subscriptions)
+
+                except Exception as error:
+                    print("Device weather error:", type(error).__name__)
+
         except Exception as error:
-            print("Daily weather checker error:", error)
+            print("Daily weather checker error:", type(error).__name__)
 
-        time.sleep(60)
-
+        time.sleep(30)
 @app.route("/api/weather-preference", methods=["POST"])
 def weather_preference():
     data = request.get_json()
@@ -260,17 +290,23 @@ def subscribe():
 
     subscriptions = load_subscriptions()
 
-    # Avoid saving the same browser subscription multiple times
+        # Save or update each device subscription
     endpoint = subscription.get("endpoint")
 
-    already_saved = any(
-        saved.get("endpoint") == endpoint
-        for saved in subscriptions
-    )
+    if not isinstance(endpoint, str) or not endpoint.startswith("https://"):
+        return jsonify({
+            "success": False,
+            "message": "Invalid subscription endpoint."
+        }), 400
 
-    if not already_saved:
+    for saved in subscriptions:
+        if saved.get("endpoint") == endpoint:
+            saved.update(subscription)
+            break
+    else:
         subscriptions.append(subscription)
-        save_subscriptions(subscriptions)
+
+    save_subscriptions(subscriptions)
 
     print(
         f"Subscription saved. Total subscriptions: "
@@ -282,6 +318,34 @@ def subscribe():
         "message": "PhiloShield push subscription saved.",
         "subscriptions": len(subscriptions)
     })
+def send_push_to_device(subscription, title, body):
+    payload = json.dumps({
+        "title": title,
+        "body": body
+    })
+
+    try:
+        webpush(
+            subscription_info=subscription,
+            data=payload,
+            vapid_private_key=VAPID_PRIVATE_KEY,
+            vapid_claims=VAPID_CLAIMS.copy(),
+            headers={
+                "X-WNS-Type": "wns/raw"
+            },
+            timeout=10
+        )
+        return True
+
+    except Exception as error:
+        print("Individual push error:", type(error).__name__, flush=True)
+
+        response = getattr(error, "response", None)
+
+        if response is not None:
+            print("Push HTTP status:", response.status_code, flush=True)
+
+        return False
 def send_push_message(title, body):
     subscriptions = load_subscriptions()
 
@@ -929,10 +993,9 @@ def assistant():
 
 @app.route("/settings")
 def settings():
-    daily_weather_enabled = load_daily_weather_preference()
     return render_template(
         "settings.html",
-        daily_weather_enabled=daily_weather_enabled
+        daily_weather_enabled=False
     )
 
 @app.route("/api/daily-weather-preference", methods=["POST"])
@@ -940,17 +1003,46 @@ def update_daily_weather_preference():
     data = request.get_json(silent=True) or {}
 
     enabled = data.get("enabled")
+    endpoint = data.get("endpoint")
 
     if not isinstance(enabled, bool):
         return jsonify({"error": "Invalid preference"}), 400
 
-    save_daily_weather_preference(enabled)
+    if not isinstance(endpoint, str) or not endpoint:
+        return jsonify({"error": "Missing device subscription"}), 400
 
-    return jsonify({
-        "success": True,
-        "enabled": enabled
-    })
+    subscriptions = load_subscriptions()
 
+    for subscription in subscriptions:
+        if subscription.get("endpoint") == endpoint:
+            subscription["daily_weather_enabled"] = enabled
+            save_subscriptions(subscriptions)
+
+            return jsonify({
+                "success": True,
+                "enabled": enabled
+            })
+
+    return jsonify({"error": "Device not registered"}), 404
+
+@app.route("/api/get-daily-weather-preference", methods=["POST"])
+def get_daily_weather_preference():
+    data = request.get_json(silent=True) or {}
+    endpoint = data.get("endpoint")
+
+    if not isinstance(endpoint, str) or not endpoint:
+        return jsonify({"error": "Missing device subscription"}), 400
+
+    subscriptions = load_subscriptions()
+
+    for subscription in subscriptions:
+        if subscription.get("endpoint") == endpoint:
+            return jsonify({
+                "success": True,
+                "enabled": subscription.get("daily_weather_enabled", False)
+            })
+
+    return jsonify({"error": "Device not registered"}), 404
 
 @app.route("/sos")
 def sos():
@@ -1409,7 +1501,7 @@ def emergency_alerts():
         }), 503
 
 
-if __name__ == "__main__":
+def start_background_tasks():
     alert_thread = threading.Thread(
         target=automatic_alert_checker,
         daemon=True
@@ -1421,6 +1513,10 @@ if __name__ == "__main__":
         daemon=True
     )
     weather_thread.start()
+
+
+if __name__ == "__main__":
+    start_background_tasks()
 
     app.run(
         host="0.0.0.0",

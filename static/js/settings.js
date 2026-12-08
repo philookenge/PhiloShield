@@ -68,30 +68,76 @@ darkModeButton.addEventListener("click", function () {
 const dailyWeatherToggle = document.getElementById("dailyWeatherToggle");
 
 if (dailyWeatherToggle) {
+    async function loadWeatherPreference() {
+        dailyWeatherToggle.disabled = true;
 
+        try {
+            const registration = await navigator.serviceWorker.ready;
+            const subscription = await registration.pushManager.getSubscription();
 
-    // Save preference when checkbox changes
+            if (!subscription) {
+                dailyWeatherToggle.checked = false;
+                return;
+            }
+
+            const response = await fetch("/api/get-daily-weather-preference", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                    endpoint: subscription.endpoint
+                })
+            });
+
+            if (!response.ok) {
+                throw new Error("Could not load weather preference.");
+            }
+
+            const data = await response.json();
+            dailyWeatherToggle.checked = data.enabled === true;
+
+        } catch (error) {
+            console.error("Weather preference error:", error);
+            alert("Could not load your weather preference.");
+        } finally {
+            dailyWeatherToggle.disabled = false;
+        }
+    }
+
+    loadWeatherPreference();
     dailyWeatherToggle.addEventListener("change", async function () {
         const enabled = dailyWeatherToggle.checked;
+        dailyWeatherToggle.disabled = true;
+
         try {
+            const registration = await navigator.serviceWorker.ready;
+            const subscription = await registration.pushManager.getSubscription();
+
+            if (!subscription) {
+                throw new Error("Please enable push notifications first.");
+            }
+
             const response = await fetch("/api/daily-weather-preference", {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json"
                 },
-                body: JSON.stringify({ enabled: enabled })
+                body: JSON.stringify({
+                    enabled: enabled,
+                    endpoint: subscription.endpoint
+                })
             });
 
             if (!response.ok) {
-                dailyWeatherToggle.checked = !enabled;
-                alert("Could not save your weather preference. Please try again.");
+                throw new Error("Could not save your weather preference.");
             }
 
         } catch (error) {
             dailyWeatherToggle.checked = !enabled;
-            console.error("Weather preference save failed:", error);
-            alert("Connection error. Could not save your weather preference.");
+            alert(error.message);
+        } finally {
+            dailyWeatherToggle.disabled = false;
         }
-
     });
 }

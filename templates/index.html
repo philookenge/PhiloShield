@@ -282,22 +282,44 @@
                     let subscription =
                         await registration.pushManager.getSubscription();
 
-                    if (subscription) {
-                        await subscription.unsubscribe();
+                    if (!subscription) {
+                        subscription = await registration.pushManager.subscribe({
+                            userVisibleOnly: true,
+                            applicationServerKey:
+                                urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+                        });
                     }
 
-                    subscription = await registration.pushManager.subscribe({
-                        userVisibleOnly: true,
-                        applicationServerKey:
-                            urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
-                    });
+                    let weatherLocation = null;
+
+                    if (navigator.geolocation) {
+                        weatherLocation = await new Promise((resolve) => {
+                            navigator.geolocation.getCurrentPosition(
+                                (position) => resolve({
+                                    latitude: position.coords.latitude,
+                                    longitude: position.coords.longitude
+                                }),
+                                () => resolve(null),
+                                {
+                                    enableHighAccuracy: false,
+                                    timeout: 10000,
+                                    maximumAge: 300000
+                                }
+                            );
+                        });
+                    }
 
                     const response = await fetch("/subscribe", {
                         method: "POST",
                         headers: {
                             "Content-Type": "application/json"
                         },
-                        body: JSON.stringify(subscription)
+                        body: JSON.stringify({
+                            ...subscription.toJSON(),
+                            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                            latitude: weatherLocation?.latitude ?? null,
+                            longitude: weatherLocation?.longitude ?? null
+                        })
                     });
 
                     const result = await response.json();
