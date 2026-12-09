@@ -27,31 +27,32 @@ VAPID_CLAIMS = {
     "sub": "mailto:philookenge37@gmail.com"
 }
 
+DATA_DIR = os.environ.get(
+    "DATA_DIR",
+    os.path.dirname(os.path.abspath(__file__))
+)
+
+os.makedirs(DATA_DIR, exist_ok=True)
+
 SUBSCRIPTIONS_FILE = os.path.join(
-    os.path.dirname(__file__),
-    "subscriptions.json"
+    DATA_DIR, "subscriptions.json"
 )
 
 ALERT_HISTORY_FILE = os.path.join(
-    os.path.dirname(__file__),
-    "alert_history.json"
+    DATA_DIR, "alert_history.json"
 )
 
 LAST_LOCATION_FILE = os.path.join(
-    os.path.dirname(__file__),
-    "last_location.json"
+    DATA_DIR, "last_location.json"
 )
 
 DAILY_WEATHER_PREFERENCE_FILE = os.path.join(
-    os.path.dirname(__file__),
-    "daily_weather_preference.json"
+    DATA_DIR, "daily_weather_preference.json"
 )
 
 PLACES_CACHE_FILE = os.path.join(
-    os.path.dirname(__file__),
-    "places_cache.json"
+    DATA_DIR, "places_cache.json"
 )
-
 
 PLACES_CACHE = {}
 PLACES_CACHE_DURATION = timedelta(hours=24)
