@@ -227,7 +227,10 @@ def daily_weather_checker():
                     longitude = subscription.get("longitude")
 
                     if not timezone or latitude is None or longitude is None:
+                        print("Weather skipped: missing timezone or location", flush=True)
                         continue
+
+                    print("Device location available: True", flush=True)
 
                     now = datetime.now(ZoneInfo(timezone))
                     today = now.date().isoformat()
