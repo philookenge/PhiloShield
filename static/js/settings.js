@@ -16,8 +16,24 @@ if (Notification.permission === "granted") {
 } else if (Notification.permission === "denied") {
     notificationSettingsButton.textContent = "Notifications Blocked";
 }
-
 const locationButton = document.getElementById("locationSettingsButton");
+if (navigator.permissions && navigator.geolocation) {
+    navigator.permissions.query({ name: "geolocation" })
+        .then(function (permissionStatus) {
+            function updateLocationStatus() {
+                locationButton.textContent =
+                    permissionStatus.state === "granted"
+                        ? "Location Enabled ✓"
+                        : "Check Location";
+            }
+
+            updateLocationStatus();
+            permissionStatus.onchange = updateLocationStatus;
+        })
+        .catch(function () {
+            locationButton.textContent = "Check Location";
+        });
+}
 
 locationButton.addEventListener("click", function () {
     if (!navigator.geolocation) {
