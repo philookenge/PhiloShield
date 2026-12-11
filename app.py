@@ -337,6 +337,7 @@ def send_push_to_device(subscription, title, body):
             headers={
                 "X-WNS-Type": "wns/raw"
             },
+            ttl=300,
             timeout=10
         )
         return True
@@ -370,10 +371,12 @@ def send_push_message(title, body):
                 subscription_info=subscription,
                 data=payload,
                 vapid_private_key=VAPID_PRIVATE_KEY,
-                vapid_claims=VAPID_CLAIMS,
+                vapid_claims=VAPID_CLAIMS.copy(),
                 headers={
                     "X-WNS-Type": "wns/raw"
-                }
+                },
+                ttl=300,
+                timeout=10
             )
 
             sent += 1
