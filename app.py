@@ -249,16 +249,9 @@ def daily_weather_checker():
                     if not weather_description:
                         continue
 
-                    safety_advice = get_weather_safety_advice(
-                        weather_description
-                    )
-
                     title = "🌤️ PhiloShield Daily Weather"
 
-                    body = (
-                        f"Today's weather: {weather_description}\n"
-                        f"🛡️ Safety Tip: {safety_advice}"
-                    )
+                    body = weather_description
 
                     if send_push_to_device(subscription, title, body):
                         subscription["last_weather_date"] = today
