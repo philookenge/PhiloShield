@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from openai import OpenAI
 from safety_knowledge import find_safety_answer
+from urllib.parse import urlparse
 
 app = Flask(__name__)
 
@@ -277,12 +278,23 @@ def weather_preference():
 
 @app.route("/subscribe", methods=["POST"])
 def subscribe():
-    subscription = request.get_json()
+    subscription = request.get_json(silent=True)
 
-    if not subscription:
+    if not isinstance(subscription, dict) or not subscription:
         return jsonify({
             "success": False,
             "message": "No subscription received."
+        }), 400
+
+    keys = subscription.get("keys")
+
+    if not isinstance(keys, dict) or not all(
+        isinstance(keys.get(key), str) and keys[key].strip()
+        for key in ("p256dh", "auth")
+    ):
+        return jsonify({
+            "success": False,
+            "message": "Invalid subscription keys."
         }), 400
 
     subscriptions = load_subscriptions()
@@ -290,7 +302,7 @@ def subscribe():
         # Save or update each device subscription
     endpoint = subscription.get("endpoint")
 
-    if not isinstance(endpoint, str) or not endpoint.startswith("https://"):
+    if not is_valid_push_endpoint(endpoint):
         return jsonify({
             "success": False,
             "message": "Invalid subscription endpoint."
@@ -315,7 +327,43 @@ def subscribe():
         "message": "PhiloShield push subscription saved.",
         "subscriptions": len(subscriptions)
     })
+class SafePushSession(requests.Session):
+    def request(self, method, url, **kwargs):
+        kwargs["allow_redirects"] = False
+        return super().request(method, url, **kwargs)
+    
+def is_valid_push_endpoint(endpoint):
+    if not isinstance(endpoint, str):
+        return False
+
+    allowed_hosts = {
+        "fcm.googleapis.com",
+        "updates.push.services.mozilla.com",
+        "web.push.apple.com"
+    }
+
+    try:
+        parsed = urlparse(endpoint)
+        host = parsed.hostname or ""
+
+        return (
+            parsed.scheme == "https"
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.port in (None, 443)
+            and (
+                host in allowed_hosts
+                or host.endswith(".notify.windows.com")
+                or host.endswith(".push.apple.com")
+            )
+        )
+    except ValueError:
+        return False
+
 def send_push_to_device(subscription, title, body):
+    if not is_valid_push_endpoint(subscription.get("endpoint")):
+        print("Blocked invalid push endpoint.", flush=True)
+        return False
     payload = json.dumps({
         "title": title,
         "body": body
@@ -331,7 +379,8 @@ def send_push_to_device(subscription, title, body):
                 "X-WNS-Type": "wns/raw"
             },
             ttl=300,
-            timeout=10
+            timeout=10,
+            requests_session=SafePushSession()
         )
         return True
 
@@ -359,6 +408,10 @@ def send_push_message(title, body):
     valid_subscriptions = []
 
     for subscription in subscriptions:
+        if not is_valid_push_endpoint(subscription.get("endpoint")):
+            print("Blocked invalid push endpoint.", flush=True)
+            valid_subscriptions.append(subscription)
+            continue
         try:
             webpush(
                 subscription_info=subscription,
@@ -369,7 +422,8 @@ def send_push_message(title, body):
                     "X-WNS-Type": "wns/raw"
                 },
                 ttl=300,
-                timeout=10
+                timeout=10,
+                requests_session=SafePushSession()
             )
 
             sent += 1
