@@ -425,6 +425,10 @@ def get_weather_safety_advice(weather_description):
 
 @app.route("/send-notification", methods=["POST"])
 def send_notification():
+    return jsonify({
+        "success": False,
+        "message": "Access denied."
+    }), 403
     subscriptions = load_subscriptions()
 
     print(
