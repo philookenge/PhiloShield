@@ -1,4 +1,5 @@
 from email.mime import message
+from urllib import response
 
 from flask import Flask, render_template, jsonify, request, send_from_directory
 import requests
@@ -370,19 +371,21 @@ def send_push_to_device(subscription, title, body):
     })
 
     try:
-        webpush(
+        response = webpush(
             subscription_info=subscription,
             data=payload,
             vapid_private_key=VAPID_PRIVATE_KEY,
             vapid_claims=VAPID_CLAIMS.copy(),
-            headers={
-                "X-WNS-Type": "wns/raw"
+           headers={
+                "X-WNS-Type": "wns/raw",
+                "Urgency": "normal"
             },
-            ttl=300,
+            ttl=21600,
             timeout=10,
             requests_session=SafePushSession()
         )
-        return True
+        print("Push HTTP status:", response.status_code, flush=True)
+        return 200 <= response.status_code < 300
 
     except Exception as error:
         print("Individual push error:", type(error).__name__, flush=True)
