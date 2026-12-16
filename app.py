@@ -238,12 +238,19 @@ def daily_weather_checker():
                     now = datetime.now(ZoneInfo(timezone))
                     today = now.date().isoformat()
 
-                    if now.hour != 0:
+                    if now.hour not in (0, 6, 12, 18):
                         continue
 
-                    if subscription.get("last_weather_date") == today:
+                    weather_slot = f"{today}-{now.hour:02d}"
+
+                    last_slot = subscription.get("last_weather_slot")
+
+                    if last_slot == weather_slot:
                         continue
 
+                    if not last_slot and now.hour == 0:
+                        if subscription.get("last_weather_date") == today:
+                            continue
                     weather_description = get_current_weather(
                         latitude, longitude
                     )
@@ -253,11 +260,32 @@ def daily_weather_checker():
 
                     title = "🌤️ PhiloShield Daily Weather"
 
-                    body = weather_description
+                    weather_time = datetime.now(ZoneInfo(timezone))
+                    updated_at = weather_time.strftime("%b %d, %Y - %I:%M %p")
+                    body = f"Updated: {updated_at}\n\n{weather_description}"
 
-                    if send_push_to_device(subscription, title, body):
+
+                    from datetime import timedelta
+
+                    next_update = now.replace(
+                        minute=0, second=0, microsecond=0
+                    ) + timedelta(hours=6)
+
+                    remaining_seconds = int(
+                        next_update.timestamp() - time.time()
+                    )
+
+                    if remaining_seconds <= 0:
+                        continue
+
+                    weather_ttl = min(21600, remaining_seconds)
+
+                    if send_push_to_device(subscription, title, body, ttl=weather_ttl):
+                    
                         subscription["last_weather_date"] = today
+                        subscription["last_weather_slot"] = weather_slot
                         save_subscriptions(subscriptions)
+                        print("Weather push accepted:", weather_slot, flush=True)
 
                 except Exception as error:
                     print("Device weather error:", type(error).__name__)
@@ -361,13 +389,15 @@ def is_valid_push_endpoint(endpoint):
     except ValueError:
         return False
 
-def send_push_to_device(subscription, title, body):
+def send_push_to_device(subscription, title, body, ttl=21600):
     if not is_valid_push_endpoint(subscription.get("endpoint")):
         print("Blocked invalid push endpoint.", flush=True)
         return False
     payload = json.dumps({
         "title": title,
-        "body": body
+        "body": body,
+        "type": "weather",
+        "timestamp": int(time.time() * 1000)
     })
 
     try:
@@ -378,9 +408,10 @@ def send_push_to_device(subscription, title, body):
             vapid_claims=VAPID_CLAIMS.copy(),
            headers={
                 "X-WNS-Type": "wns/raw",
-                "Urgency": "normal"
+                "Urgency": "normal",
+                "Topic": "philoshield-weather"
             },
-            ttl=21600,
+            ttl=ttl,
             timeout=10,
             requests_session=SafePushSession()
         )

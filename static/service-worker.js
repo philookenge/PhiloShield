@@ -87,6 +87,57 @@ self.addEventListener("fetch", function (event) {
     );
 });
 
+
+function saveLatestWeatherTimestamp(timestamp, save = false) {
+    return new Promise((resolve, reject) => {
+        const request = indexedDB.open("PhiloShieldNotifications", 1);
+
+        request.onupgradeneeded = function () {
+            const db = request.result;
+
+            if (!db.objectStoreNames.contains("settings")) {
+                db.createObjectStore("settings");
+            }
+        };
+
+        request.onsuccess = function () {
+            const db = request.result;
+            const transaction = db.transaction("settings", "readwrite");
+            const store = transaction.objectStore("settings");
+
+            let isNewer = false;
+            const read = store.get("latestWeatherTimestamp");
+
+            read.onsuccess = function () {
+                const previous = read.result || 0;
+
+                if (timestamp > previous) {
+                    if (save) {
+                        store.put(timestamp, "latestWeatherTimestamp");
+                    }
+                    isNewer = true;
+                }
+            };
+
+            transaction.oncomplete = function () {
+                db.close();
+                resolve(isNewer);
+            };
+
+            transaction.onabort = function () {
+                db.close();
+                reject(transaction.error);
+            };
+        };
+
+        request.onerror = function () {
+            reject(request.error);
+        };
+    });
+}
+
+let weatherNotificationQueue = Promise.resolve();
+
 self.addEventListener("push", function (event) {
     let data = {
         title: "PhiloShield Emergency Alert",
@@ -101,11 +152,68 @@ self.addEventListener("push", function (event) {
         }
     }
 
-    event.waitUntil(
-        self.registration.showNotification(data.title, {
-            body: data.body,
-            icon: "/static/icons/icon-192.png",
-            badge: "/static/icons/icon-192.png"
-        })
-    );
+    const options = {
+        body: data.body,
+        icon: "/static/icons/icon-192.png",
+        badge: "/static/icons/icon-192.png"
+    };
+
+    if (data.type === "weather") {
+        options.tag = "philoshield-weather";
+        options.renotify = true;
+        options.timestamp = data.timestamp;
+    }
+
+
+
+    if (data.type !== "weather") {
+        event.waitUntil(
+            self.registration.showNotification(data.title, options)
+        );
+        return;
+    }
+
+    const task = weatherNotificationQueue.then(async () => {
+        if (!Number.isFinite(data.timestamp)) {
+            return;
+        }
+
+        try {
+            const isNewer = await saveLatestWeatherTimestamp(
+                data.timestamp, false
+            );
+
+            if (!isNewer) {
+                return;
+            }
+        } catch (error) {
+            console.error("Timestamp check failed:", error);
+        }
+
+        const existing = await self.registration.getNotifications({
+            tag: "philoshield-weather"
+        });
+
+        if (existing.some(
+            notification => notification.timestamp >= data.timestamp
+        )) {
+            return;
+        }
+
+        await self.registration.showNotification(data.title, options);
+
+        try {
+            await saveLatestWeatherTimestamp(data.timestamp, true);
+        } catch (error) {
+            console.error("Timestamp save failed:", error);
+        }
+    });
+
+    weatherNotificationQueue = task.catch(error => {
+        console.error("Weather notification error:", error);
+    });
+
+    event.waitUntil(weatherNotificationQueue);
+
+
 });
